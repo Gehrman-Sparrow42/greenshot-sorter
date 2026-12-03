@@ -31,20 +31,31 @@ class BatchTests(unittest.TestCase):
                 self.root, now=datetime(2026, 11, 4, 20, 59, tzinfo=timezone.utc)
             )
         )
+        # Days +1 and +2 remain deferred under the 3-day batch interval.
+        self.assertIsNone(
+            daily_batch.claim(
+                self.root, now=datetime(2026, 11, 5, 9, tzinfo=timezone.utc)
+            )
+        )
+        self.assertIsNone(
+            daily_batch.claim(
+                self.root, now=datetime(2026, 11, 6, 9, tzinfo=timezone.utc)
+            )
+        )
         pending = daily_batch.claim(
-            self.root, now=datetime(2026, 11, 5, 9, tzinfo=timezone.utc)
+            self.root, now=datetime(2026, 11, 7, 9, tzinfo=timezone.utc)
         )
         self.assertEqual(len(pending), 1)
         self.assertIsNone(
             daily_batch.claim(
-                self.root, now=datetime(2026, 11, 5, 10, tzinfo=timezone.utc)
+                self.root, now=datetime(2026, 11, 7, 10, tzinfo=timezone.utc)
             )
         )
         self.assertEqual(
             len(
                 daily_batch.claim(
                     self.root,
-                    now=datetime(2026, 11, 5, 10, tzinfo=timezone.utc),
+                    now=datetime(2026, 11, 7, 10, tzinfo=timezone.utc),
                     force=True,
                 )
             ),

@@ -32,7 +32,7 @@ def test_daily_batch_recovers_same_day_after_failure_and_cooldown(tmp_path, monk
     route = Route(("Browser", "Unsorted"), "unknown", True)
 
     day1 = datetime(2026, 11, 4, 12, 0, tzinfo=timezone.utc)
-    day2 = datetime(2026, 11, 5, 9, 0, tzinfo=timezone.utc)
+    day2 = datetime(2026, 11, 7, 9, 0, tzinfo=timezone.utc)
 
     monkeypatch.setattr(daily_batch, "today", lambda now=None: (now or day1).astimezone(timezone.utc).date().isoformat())
     daily_batch.enqueue(archive, capture, "Mystery", route)

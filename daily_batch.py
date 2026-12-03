@@ -1,4 +1,4 @@
-"""Durable queue and once-per-Istanbul-day Flash scheduling."""
+"""Durable queue and periodic (every 3 Istanbul days) Flash scheduling."""
 
 import json
 import logging
@@ -6,6 +6,7 @@ import os
 import tempfile
 import threading
 import time
+from datetime import date as calendar_date
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -55,9 +56,30 @@ def _save(state):
         temporary.unlink(missing_ok=True)
 
 
+BATCH_INTERVAL_DAYS = 3
 MAX_DAILY_FAILURES = 5
 RETRY_BACKOFF_BASE_SECONDS = 60
 RETRY_BACKOFF_MAX_SECONDS = 600
+
+
+def _interval_days():
+    raw = os.getenv("GREENSHOT_FLASH_INTERVAL_DAYS")
+    if not raw:
+        return BATCH_INTERVAL_DAYS
+    try:
+        return max(1, int(raw))
+    except ValueError:
+        return BATCH_INTERVAL_DAYS
+
+
+def _is_due(last_run: str, current_date: str, interval_days: int) -> bool:
+    if not last_run:
+        return True
+    try:
+        due_date = (calendar_date.fromisoformat(last_run) + timedelta(days=interval_days)).isoformat()
+    except ValueError:
+        return last_run < current_date
+    return current_date >= due_date
 
 
 def _now_ts(now=None):
@@ -145,7 +167,10 @@ def claim(root, *, now=None, force=False):
         new_root = key not in state["roots"]
         entry = _root(state, root, date)
         if not force:
-            if entry["last_run"] >= date or entry.get("retry_after", 0) > now_ts:
+            if (
+                not _is_due(entry["last_run"], date, _interval_days())
+                or entry.get("retry_after", 0) > now_ts
+            ):
                 if new_root:
                     _save(state)
                 return None

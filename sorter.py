@@ -380,7 +380,10 @@ def watch(root, unsorted, router):
     observer.start()
     try:
         logger.info(
-            "Watching %s (daily Flash %s)", root, "enabled" if enabled else "disabled"
+            "Watching %s (Flash batch every %s days: %s)",
+            root,
+            daily_batch._interval_days(),
+            "enabled" if enabled else "disabled",
         )
         while True:
             inbox.scan()
