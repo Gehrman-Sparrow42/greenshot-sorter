@@ -209,6 +209,15 @@ class RoutingTests(unittest.TestCase):
         self.assertEqual(safe_component("  Some: name. "), "Some name")
         self.assertEqual(len(safe_component("x" * 300)), 255)
 
+    def test_grouped_known_games_and_onimusha_alias(self):
+        (self.root / "Games" / "Apex Legends").mkdir(parents=True)
+        (self.root / "Games" / "Onimusha").mkdir(parents=True)
+        routing = Routing(self.root)
+        apex = routing.classify("Apex Legends")
+        self.assertEqual((apex.parts, apex.unresolved), (("Games", "Apex Legends"), False))
+        oni = routing.classify("Onimusha_ Way of the Sword")
+        self.assertEqual((oni.parts, oni.unresolved), (("Games", "Onimusha"), False))
+
 
 if __name__ == "__main__":
     unittest.main()

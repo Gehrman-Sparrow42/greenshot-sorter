@@ -216,6 +216,30 @@ def run(root, unsorted, router, pending, classifier, *, now=None):
         except OSError:
             logger.exception("Cannot inspect queued capture %s; will retry", path)
             continue
+        if item.get("title"):
+            rechecked = router.classify(item["title"])
+            if not rechecked.unresolved:
+                try:
+                    folder = destination(root, unsorted, rechecked)
+                    expected = fingerprint(path)
+                    target = (
+                        path
+                        if folder == path.parent
+                        else move_capture(path, folder, expected)
+                    )
+                    if target is not None:
+                        _remove(root, name, item)
+                        logger.info(
+                            "Re-routed %s -> %s (%s)",
+                            path.name,
+                            target,
+                            rechecked.reason,
+                        )
+                        continue
+                except Exception:
+                    logger.exception(
+                        "Local re-route failed for %s; falling back to classifier", path
+                    )
         items.append((name, item))
     if not items:
         _mark_run_complete(root, date)

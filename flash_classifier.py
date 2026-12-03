@@ -23,7 +23,9 @@ from PIL import Image
 
 from routing import BROWSER_SUFFIX, GENERIC_TITLES, Route, safe_component
 
-MODEL = "gemini-3.8-flash-medium"
+MODEL = "gemini-4-hydrogen-low"
+EXPECTED_MODEL = "gemini-4-hydrogen"
+EXPECTED_THOUGHT_LEVEL = "low"
 AGENT = """---
 name: screenshot-classifier
 description: Extract visible screenshot labels
@@ -171,8 +173,8 @@ def _request(
                         for o in update.get("configOptions", [])
                     }
                     selected = (
-                        options.get("model") == "gemini-3.8-flash"
-                        and options.get("thought_level") == "medium"
+                        options.get("model") == EXPECTED_MODEL
+                        and options.get("thought_level") == EXPECTED_THOUGHT_LEVEL
                     )
                 if update.get("sessionUpdate") == "agent_message_chunk":
                     content = update.get("content", {})
@@ -358,12 +360,13 @@ class FlashClassifier:
             and category in ("Gaming", "Application", "Media")
         ):
             known = getattr(self.router, "known", {}).get(subject.casefold())
+            grouped = getattr(self.router, "grouped_known", {}).get(subject.casefold())
             group = {
                 "Gaming": "Games",
                 "Application": "Applications",
                 "Media": "Media",
             }[category]
-            parts = (known,) if known else (group, subject)
+            parts = (known,) if known else grouped if grouped else (group, subject)
         else:
             return None
         if any(not part or safe_component(part) != part for part in parts):
@@ -420,7 +423,7 @@ class FlashClassifier:
             TimeoutError,
         ) as exc:
             logging.getLogger(__name__).warning(
-                "Flash bulk title pass failed (%s)", type(exc).__name__
+                "Flash bulk title pass failed (%s): %s", type(exc).__name__, exc
             )
             return False
 
@@ -487,9 +490,10 @@ class FlashClassifier:
             TimeoutError,
         ) as exc:
             logging.getLogger(__name__).warning(
-                "Flash classifier unavailable; cooling down for %s seconds (%s)",
+                "Flash classifier unavailable; cooling down for %s seconds (%s): %s",
                 self.cooldown,
                 type(exc).__name__,
+                exc,
             )
             self.retry_at = time.monotonic() + self.cooldown
             return local

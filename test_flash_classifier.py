@@ -7,7 +7,13 @@ from unittest.mock import Mock
 
 from PIL import Image
 
-from flash_classifier import FlashClassifier, _parse
+from flash_classifier import (
+    EXPECTED_MODEL,
+    EXPECTED_THOUGHT_LEVEL,
+    MODEL,
+    FlashClassifier,
+    _parse,
+)
 from routing import Route, Routing
 
 
@@ -207,6 +213,20 @@ class ClassifierTests(unittest.TestCase):
         )
         local = Route(("Known",), "local")
         self.assertEqual(classifier.resolve("Known", self.image, local), local)
+
+    def test_configured_model_is_gemini_4_hydrogen_low(self):
+        self.assertEqual(MODEL, "gemini-4-hydrogen-low")
+        self.assertEqual(EXPECTED_MODEL, "gemini-4-hydrogen")
+        self.assertEqual(EXPECTED_THOUGHT_LEVEL, "low")
+
+    def test_grouped_known_folder_reused_by_classifier(self):
+        (self.root / "Games" / "Onimusha").mkdir(parents=True)
+        router = Routing(self.root)
+        classifier = FlashClassifier(
+            router, request=lambda *a, **k: answer("Onimusha", category="Gaming")
+        )
+        result = classifier.resolve("Onimusha", self.image, Route((), "unknown", True))
+        self.assertEqual(result.parts, ("Games", "Onimusha"))
 
 
 if __name__ == "__main__":

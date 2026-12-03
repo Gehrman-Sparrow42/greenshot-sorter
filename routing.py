@@ -87,6 +87,9 @@ GAME_ALIASES = {
     "v rising": "VRising",
     "vrising": "VRising",
     "persona 5 royal": "Persona 5 Royal",
+    "onimusha_ way of the sword": "Onimusha",
+    "onimusha way of the sword": "Onimusha",
+    "onimusha: way of the sword": "Onimusha",
 }
 
 
@@ -148,6 +151,18 @@ class Routing:
                 and _key(p.name) not in excluded | GENERIC_TITLES
                 and safe_component(p.name) == p.name
             }
+        self.grouped_known: dict[str, tuple[str, ...]] = {}
+        for group_name in ("Games", "Applications"):
+            group_dir = self.root / group_name
+            if not group_dir.is_dir():
+                continue
+            for p in group_dir.iterdir():
+                if (
+                    p.is_dir()
+                    and _key(p.name) not in GENERIC_TITLES
+                    and safe_component(p.name) == p.name
+                ):
+                    self.grouped_known.setdefault(_key(p.name), (group_name, p.name))
         manga = self.root / "Browser" / "Manga"
         self.series = (
             {_key(p.name): p.name for p in manga.iterdir() if p.is_dir()}
@@ -249,7 +264,18 @@ class Routing:
             "",
             title,
         ).strip()
-        native_subject = self.known.get(_key(native)) or GAME_ALIASES.get(_key(native))
+        native_route = (
+            (self.known[_key(native)],)
+            if _key(native) in self.known
+            else self.grouped_known.get(_key(native))
+        )
+        if not native_route and _key(native) in GAME_ALIASES:
+            aliased = GAME_ALIASES[_key(native)]
+            native_route = (
+                (self.known[_key(aliased)],)
+                if _key(aliased) in self.known
+                else self.grouped_known.get(_key(aliased), (aliased,))
+            )
         game = next(
             (
                 mapped
@@ -258,10 +284,14 @@ class Routing:
             ),
             "",
         )
-        if not is_web:
-            native_subject = native_subject or game
-        if not is_web and native_subject:
-            return Route((native_subject,), "known application or game")
+        if not is_web and not native_route and game:
+            native_route = (
+                (self.known[_key(game)],)
+                if _key(game) in self.known
+                else self.grouped_known.get(_key(game), (game,))
+            )
+        if not is_web and native_route:
+            return Route(native_route, "known application or game")
         if not is_web:
             # Long release names may be cut off before the player suffix.
             release = re.match(

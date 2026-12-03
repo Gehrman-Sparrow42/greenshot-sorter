@@ -109,6 +109,24 @@ class BatchTests(unittest.TestCase):
         classifier.resolve.assert_not_called()
         self.assertEqual(len(daily_batch.claim(self.root, force=True)), 1)
 
+    def test_locally_resolved_pending_item_reroutes_without_classifier(self):
+        (self.root / "Games" / "Apex Legends").mkdir(parents=True)
+        unsorted = self.root / "Unsorted"
+        unsorted.mkdir()
+        capture = unsorted / "2026-11-29 14_28_21-Apex Legends.png"
+        capture.write_bytes(b"apex")
+        daily_batch.enqueue(self.root, capture, "Apex Legends", Route((), "unknown", True))
+        pending = daily_batch.claim(self.root, force=True)
+        classifier = Mock()
+        daily_batch.run(
+            self.root, unsorted, Routing(self.root), pending, classifier
+        )
+        classifier.prepare_titles.assert_not_called()
+        classifier.resolve.assert_not_called()
+        self.assertFalse(capture.exists())
+        self.assertTrue((self.root / "Games" / "Apex Legends" / capture.name).is_file())
+        self.assertEqual(daily_batch.claim(self.root, force=True), {})
+
 
 if __name__ == "__main__":
     unittest.main()
