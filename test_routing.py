@@ -212,11 +212,19 @@ class RoutingTests(unittest.TestCase):
     def test_grouped_known_games_and_onimusha_alias(self):
         (self.root / "Games" / "Apex Legends").mkdir(parents=True)
         (self.root / "Games" / "Onimusha").mkdir(parents=True)
+        (self.root / "Games" / "Final Fantasy XVI").mkdir(parents=True)
+        (self.root / "Applications" / "Gargantua Black Hole Visualizer").mkdir(parents=True)
         routing = Routing(self.root)
         apex = routing.classify("Apex Legends")
         self.assertEqual((apex.parts, apex.unresolved), (("Games", "Apex Legends"), False))
         oni = routing.classify("Onimusha_ Way of the Sword")
         self.assertEqual((oni.parts, oni.unresolved), (("Games", "Onimusha"), False))
+        ff16 = routing.classify("ff16")
+        self.assertEqual((ff16.parts, ff16.unresolved), (("Games", "Final Fantasy XVI"), False))
+        bh = routing.classify("Gargantua — Relativistic Black Hole")
+        self.assertEqual((bh.parts, bh.unresolved), (("Applications", "Gargantua Black Hole Visualizer"), False))
+        pot_season = routing.classify("[Shiniori-Raws] Castlevania S3 - 01 (USBD 1920x1080 x265 10bit FLACx2).mkv - Pot")
+        self.assertEqual((pot_season.parts, pot_season.unresolved), (("PotPlayer", "Castlevania"), False))
 
 
 if __name__ == "__main__":

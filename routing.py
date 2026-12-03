@@ -84,12 +84,28 @@ YOUTUBE = re.compile(r"(?i)(?<!\w)(?:youtube|youtu\.be)(?!\w)")
 GAME_ALIASES = {
     "bloodborne": "Bloodborne",
     "shadps4": "Bloodborne",
-    "v rising": "VRising",
-    "vrising": "VRising",
+    "v rising": "V Rising",
+    "vrising": "V Rising",
     "persona 5 royal": "Persona 5 Royal",
     "onimusha_ way of the sword": "Onimusha",
     "onimusha way of the sword": "Onimusha",
     "onimusha: way of the sword": "Onimusha",
+    "ff16": "Final Fantasy XVI",
+    "dos ii _ de (2560x1440) - (dx11) - (x64) - (7 wt)": "Divinity Original Sin 2",
+    "guigubahuang": "Tale of Immortal",
+    "rivals": "Marvel Rivals",
+    "sonsoftheforest": "Sons of the Forest",
+    "mortalshell2": "Mortal Shell 2",
+    "ghostrunner2": "Ghostrunner 2",
+    "nier_automata": "NieR Automata",
+    "nte": "Neverness to Everness",
+    "shiftatmidnight": "Shift at Midnight",
+    "portal with rtx - direct3d 9": "Portal with RTX",
+    "horizon forbidden west™ complete edition": "Horizon Forbidden West",
+    "tetris® effect_ connected": "Tetris Effect Connected",
+    "kino der toten · multiplayer": "Call of Duty Black Ops",
+    "steins;gate re_boot": "Steins;Gate ReBoot",
+    "gargantua — relativistic black hole": "Gargantua Black Hole Visualizer",
 }
 
 
@@ -226,7 +242,7 @@ class Routing:
             name = re.sub(r"(?i)\.(?:mkv|mp4|avi|webm|ts|flv)$", "", name)
             name = re.sub(r"^\[[^]]+\]\s*", "", name)
             name = re.sub(
-                r"(?i)(?:(?:\s*[-–—_]\s*|[\s.]+)(?:s\d+\s*e\d+|episode\s*\d+|e\d+)|\s+[-–—_]\s+\d{2,3}(?:v\d+)?)\b.*$",
+                r"(?i)(?:(?:\s*[-–—_]\s*|[\s.]+)(?:s\d+\s*e\d+|s\d+\s*[-–—_]\s*\d{1,3}|episode\s*\d+|e\d+)|\s+[-–—_]\s+\d{2,3}(?:v\d+)?)\b.*$",
                 "",
                 name,
             )
