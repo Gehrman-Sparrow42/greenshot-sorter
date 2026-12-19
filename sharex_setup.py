@@ -8,7 +8,8 @@ Run while ShareX is closed (ShareX rewrites its configs on exit):
 
 Settings: F13 region, F14 active window, Ctrl+8 full screen, Shift+PrintScreen
 last region; PNG saved straight into the inbox and copied to the clipboard;
-HDR screenshot color correction on; no capture sound, toasts or uploads.
+HDR screenshot color correction on; a quiet custom capture chime
+(assets/capture.wav) instead of ShareX's own sound; no toasts or uploads.
 """
 
 from __future__ import annotations
@@ -20,6 +21,7 @@ import subprocess
 from pathlib import Path
 
 PROJECT = Path(__file__).resolve().parent
+CAPTURE_SOUND = PROJECT / "assets" / "capture.wav"
 NAME_PATTERN = "%y-%mo-%d %h_%mi_%s-%t"  # Same shape as the old Greenshot names.
 HOTKEYS = [
     ("F13", "RectangleRegion"),
@@ -53,7 +55,9 @@ def configure_application(app: dict, inbox: Path) -> None:
     task = app["DefaultTaskSettings"]
     task["AfterCaptureJob"] = "CopyImageToClipboard, SaveImageToFile"
     task["GeneralSettings"].update(
-        PlaySoundAfterCapture=False,
+        PlaySoundAfterCapture=CAPTURE_SOUND.is_file(),
+        UseCustomCaptureSound=CAPTURE_SOUND.is_file(),
+        CustomCaptureSoundPath=str(CAPTURE_SOUND) if CAPTURE_SOUND.is_file() else "",
         PlaySoundAfterUpload=False,
         PlaySoundAfterAction=False,
         ShowToastNotificationAfterTaskCompleted=False,
