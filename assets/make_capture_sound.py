@@ -10,7 +10,7 @@ import wave
 from pathlib import Path
 
 RATE = 48000
-PEAK = 0.13  # Overlapping notes peak near -15 dBFS: audible but quiet.
+PEAK = 0.073  # Overlapping notes peak near -20 dBFS: audible but quiet.
 NOTES = [(880.0, 0.000, 0.200), (1318.5, 0.080, 0.300)]  # (Hz, start s, length s): A5 then E6
 LENGTH = 0.40
 
