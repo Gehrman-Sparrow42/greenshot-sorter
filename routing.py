@@ -126,6 +126,17 @@ PLATFORMS = {
 
 GENERIC_TITLES = {"greenshot", "screenshot", "untitled", "new tab", "image", "desktop"}
 
+# Executable names (without .exe) reported by the capture tool for the captured window.
+BROWSER_PROCESSES = {
+    "chrome", "firefox", "msedge", "opera", "brave", "vivaldi", "arc", "zen",
+    "thorium", "librewolf", "waterfox", "floorp",
+}
+PLAYER_PROCESSES = {"potplayer", "potplayer64", "potplayermini", "potplayermini64"}
+
+
+def process_key(process: str) -> str:
+    return re.sub(r"(?i)\.exe$", "", _key(process or ""))
+
 
 class Routing:
     def __init__(self, root: Path, corrections: Path | None = None):
@@ -227,18 +238,38 @@ class Routing:
         value = re.sub(r"(?i)\s*[-|–—_]\s*read online\b.*$", "", value)
         return safe_component(value.strip(" -_|–—:·"))
 
-    def classify(self, title: str) -> Route:
+    def _native_process_route(self, process: str) -> tuple[str, ...] | None:
+        key = _key(process)
+        if not key or key in GENERIC_TITLES:
+            return None
+        if key in self.known:
+            return (self.known[key],)
+        if key in self.grouped_known:
+            return self.grouped_known[key]
+        if key in GAME_ALIASES:
+            game = GAME_ALIASES[key]
+            if _key(game) in self.known:
+                return (self.known[_key(game)],)
+            return self.grouped_known.get(_key(game), (game,))
+        return None
+
+    def classify(self, title: str, process: str = "") -> Route:
+        """Route a window title, using the capturing process name as extra evidence."""
         title = title.strip()
+        proc = process_key(process)
         if _key(title) in self.exact:
             return Route(self.exact[_key(title)], "exact correction")
         if not title:
+            native_route = self._native_process_route(proc)
+            if native_route:
+                return Route(native_route, "known application or game")
             return Route((), "empty title", True)
         player = re.search(
             r"(?i)(?:(?:\s*[-|–—_]\s*|^)potplayer|\.(?:mkv|mp4|avi|webm|ts|flv)\s*[-|–—_]\s*(?:p(?:o(?:t(?:p(?:l(?:a(?:y(?:e(?:r)?)?)?)?)?)?)?)?)?)\s*$",
             title,
         )
-        if player:
-            name = title[: player.start()].strip()
+        if player or proc in PLAYER_PROCESSES:
+            name = (title[: player.start()] if player else title).strip()
             name = re.sub(r"(?i)\.(?:mkv|mp4|avi|webm|ts|flv)$", "", name)
             name = re.sub(r"^\[[^]]+\]\s*", "", name)
             name = re.sub(
@@ -306,8 +337,12 @@ class Routing:
                 if _key(game) in self.known
                 else self.grouped_known.get(_key(game), (game,))
             )
+        if not is_web and not native_route:
+            native_route = self._native_process_route(proc)
         if not is_web and native_route:
             return Route(native_route, "known application or game")
+        in_browser = bool(browser) or proc in BROWSER_PROCESSES
+        is_web = is_web or in_browser
         if not is_web:
             # Long release names may be cut off before the player suffix.
             release = re.match(
@@ -328,7 +363,7 @@ class Routing:
         }
         season = re.search(r"(?i)\(\s*(?:season\s*|s)(\d+)\s*\)", web_title)
         known_serial = False
-        if browser and chapter:
+        if in_browser and chapter:
             names = (web_title[: chapter.start()], web_title[chapter.end() :])
             known_serial = any(
                 _key(self._clean_series(n)) in self.series for n in names

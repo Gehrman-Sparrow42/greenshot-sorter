@@ -36,6 +36,28 @@ class WatcherTests(unittest.TestCase):
         self.assertEqual(moved.read_bytes(), b"test image")
         self.assertEqual((target / path.name).read_bytes(), b"original")
 
+    def test_sharex_underscored_title_is_routed_and_renamed(self):
+        path = self.capture("Example_Show_Episode_08_-_PotPlayer")
+        title, route = sorter.classify_file(path, self.router)
+        self.assertEqual(title, "Example Show Episode 08 - PotPlayer")
+        self.assertEqual(route.parts, ("PotPlayer", "Example Show"))
+        inbox = sorter.Inbox(self.root, self.unsorted, self.router, None)
+        inbox.submit(path)
+        inbox.close()
+        moved = self.root / "PotPlayer" / "Example Show"
+        self.assertEqual(
+            [p.name for p in moved.iterdir()],
+            ["2026-11-04 12_00_00-Example Show Episode 08 - PotPlayer.png"],
+        )
+
+    def test_capture_filename_keeps_greenshot_and_plain_names(self):
+        for name in (
+            "2026-11-04 12_00_00-my_file.py - Visual Studio Code.png",
+            "2026-11-04 12_00_00-shadPS4.png",
+            "notes_backup.png",
+        ):
+            self.assertEqual(sorter.capture_filename(name), name)
+
     def test_external_unsorted_and_same_name_replacement(self):
         path = self.capture("")
         expected = sorter.fingerprint(path)

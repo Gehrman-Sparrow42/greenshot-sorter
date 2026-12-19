@@ -5,6 +5,7 @@ import csv
 import ctypes
 import errno
 import hashlib
+import json
 import logging
 import os
 import re
@@ -25,7 +26,8 @@ from watchdog.events import FileSystemEventHandler
 from watchdog.observers import Observer
 
 import daily_batch
-from routing import Route, Routing
+from routing import Route, Routing, safe_component
+from sharex_history import ShareXHistory
 
 logger = logging.getLogger(__name__)
 
@@ -80,16 +82,72 @@ SOURCE_DIR = _resolve_configured_path(
 LOG_FILE = _resolve_configured_path(
     "GREENSHOT_LOG_FILE", PROJECT / "greenshot_sorter.log"
 )
+CAPTURE_INDEX = _resolve_configured_path(
+    "GREENSHOT_CAPTURE_INDEX", PROJECT / "capture_index.jsonl"
+)
 IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".bmp", ".webp"}
-CAPTURE = re.compile(r"^\d{4}-\d{2}-\d{2}\s+\d{2}[_:-]\d{2}[_:-]\d{2}\s*[-_]?\s*(.*)$")
+CAPTURE = re.compile(r"^(\d{4}-\d{2}-\d{2}\s+\d{2}[_:-]\d{2}[_:-]\d{2}\s*[-_]?\s*)(.*)$")
 
 
-def classify_file(path, router):
+def _restore_title(title):
+    # ShareX's %t always replaces spaces with underscores. A title with
+    # underscores but no spaces is treated as such a capture; Greenshot titles keep spaces.
+    # ShareX leaves the placeholder itself when the window has no title.
+    title = re.sub(r"%(?:t|pn)(?![a-z])", "", title).strip()
+    if "_" in title and " " not in title:
+        title = re.sub(r"\s+", " ", title.replace("_", " ")).strip()
+    return title
+
+
+def capture_filename(name, window_title=None, process=None):
+    """Return the Greenshot-style capture filename.
+
+    The recorded window title wins over the title in the filename, which ShareX
+    truncates and writes with underscores for spaces.
+    """
+    path = Path(name)
     match = CAPTURE.fullmatch(path.stem)
-    title = match[1].strip() if match else ""
+    if not match or not match[2].strip():
+        return path.name
+    title = (
+        safe_component(window_title or "")
+        or safe_component(_restore_title(match[2]))
+        or safe_component(process or "")
+        or "Untitled"
+    )
+    return f"{match[1]}{title}{path.suffix}"
+
+
+def classify_file(path, router, info=None):
+    """Return the routing title and route, preferring recorded capture metadata."""
+    match = CAPTURE.fullmatch(path.stem)
+    title = _restore_title(match[2]) if match else ""
+    if match and info and info.window_title:
+        title = info.window_title
+    process = info.process_name if info else ""
     if not title:
-        return "", Route((), "Missing Greenshot timestamp or window title")
-    return title, router.classify(title)
+        route = router.classify("", process) if match and process else None
+        if route and route.parts:
+            return "", route
+        return "", Route((), "Missing capture timestamp or window title")
+    return title, router.classify(title, process)
+
+
+def record_capture(index, source, target, title, info, route):
+    """Append where a capture came from and where it was filed."""
+    entry = {
+        "filed_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+        "source": source.name,
+        "file": str(target),
+        "window_title": title,
+        "process": info.process_name if info else "",
+        "metadata": "sharex" if info else "filename",
+        "route": "/".join(route.parts),
+        "reason": route.reason,
+        "unresolved": route.unresolved,
+    }
+    with Path(index).open("a", encoding="utf-8") as stream:
+        stream.write(json.dumps(entry, ensure_ascii=False) + "\n")
 
 
 def destination(root, unsorted, route):
@@ -234,13 +292,14 @@ def publish_unique(source, folder, filename):
             index += 1
 
 
-def move_capture(path, folder, expected):
+def move_capture(path, folder, expected, filename=None):
+    filename = filename or capture_filename(path.name)
     with exclude_writers(path):
         if not regular_entry(path) or fingerprint(path) != expected:
             return None  # The inbox is rescanned and will classify the replacement.
         folder.mkdir(parents=True, exist_ok=True)
         try:
-            return publish_unique(path, folder, path.name)
+            return publish_unique(path, folder, filename)
         except OSError as exc:
             if exc.errno != errno.EXDEV and getattr(exc, "winerror", None) != 17:
                 raise
@@ -252,7 +311,7 @@ def move_capture(path, folder, expected):
             staging = Path(tmp.name)
         try:
             shutil.copy2(path, staging)
-            target = publish_unique(staging, folder, path.name)
+            target = publish_unique(staging, folder, filename)
             try:
                 path.unlink()
             except OSError:
@@ -265,8 +324,10 @@ def move_capture(path, folder, expected):
 
 
 class Inbox(FileSystemEventHandler):
-    def __init__(self, root, unsorted, router, flash):
+    def __init__(self, root, unsorted, router, flash, history=None, index=None):
         super().__init__()
+        self.history = history
+        self.index = index
         self.root = root
         self.unsorted = unsorted
         self.router = router
@@ -310,8 +371,19 @@ class Inbox(FileSystemEventHandler):
             if expected is None:
                 logger.warning("File still being written; will retry: %s", path.name)
                 return
-            title, route = classify_file(path, self.router)
-            target = self.move(path, expected, route)
+            info = self.history.lookup(path) if self.history else None
+            title, route = classify_file(path, self.router, info)
+            name = capture_filename(
+                path.name,
+                info.window_title if info else None,
+                info.process_name if info else None,
+            )
+            target = self.move(path, expected, route, name)
+            if target and self.index:
+                try:
+                    record_capture(self.index, path, target, title, info, route)
+                except OSError as exc:
+                    logger.warning("Could not record capture metadata: %s", exc)
             if target and route.unresolved:
                 daily_batch.enqueue(self.root, target, title, route)
         except FileNotFoundError as exc:
@@ -338,9 +410,9 @@ class Inbox(FileSystemEventHandler):
                 self.flash,
             )
 
-    def move(self, path, expected, route):
+    def move(self, path, expected, route, filename=None):
         target = move_capture(
-            path, destination(self.root, self.unsorted, route), expected
+            path, destination(self.root, self.unsorted, route), expected, filename
         )
         if target:
             logger.info("Moved %s -> %s (%s)", path.name, target, route.reason)
@@ -374,7 +446,14 @@ def watch(root, unsorted, router):
     from flash_classifier import FlashClassifier
 
     enabled = os.getenv("GREENSHOT_FLASH", "1").lower() not in {"0", "off", "false"}
-    inbox = Inbox(root, unsorted, router, FlashClassifier(router) if enabled else None)
+    inbox = Inbox(
+        root,
+        unsorted,
+        router,
+        FlashClassifier(router) if enabled else None,
+        history=ShareXHistory(),
+        index=CAPTURE_INDEX,
+    )
     observer = Observer()
     observer.schedule(inbox, str(root), recursive=False)
     observer.start()

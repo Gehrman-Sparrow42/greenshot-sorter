@@ -30,3 +30,6 @@ Thumbs.db
 # Persistent local Flash queue
 /.flash_batch.json
 /.flash-batch-*.tmp
+
+# Local capture provenance index
+/capture_index.jsonl
