@@ -10,9 +10,9 @@ import wave
 from pathlib import Path
 
 RATE = 48000
-PEAK = 0.12  # About -18 dBFS: soft, never near clipping.
-NOTES = [(1318.5, 0.000, 0.090), (1760.0, 0.055, 0.140)]  # (Hz, start s, length s): E6 then A6
-LENGTH = 0.22
+PEAK = 0.13  # Overlapping notes peak near -15 dBFS: audible but quiet.
+NOTES = [(880.0, 0.000, 0.200), (1318.5, 0.080, 0.300)]  # (Hz, start s, length s): A5 then E6
+LENGTH = 0.40
 
 
 def sample(t: float) -> float:
@@ -21,7 +21,7 @@ def sample(t: float) -> float:
         local = t - start
         if 0 <= local < length:
             attack = min(1.0, local / 0.006)  # 6 ms fade-in avoids an onset click.
-            decay = math.exp(-local * 28)
+            decay = math.exp(-local * 9)
             tail = min(1.0, (length - local) / 0.02)  # Fade to zero before the note ends.
             value += math.sin(2 * math.pi * freq * local) * attack * decay * tail
     return value * PEAK
