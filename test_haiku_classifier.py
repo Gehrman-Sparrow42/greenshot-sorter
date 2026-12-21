@@ -44,8 +44,6 @@ class ClassifierTests(unittest.TestCase):
 
         def request(prompt, image=None, **kwargs):
             calls.append(image)
-            if image is None:
-                return answer()
             color = Image.open(io.BytesIO(image)).getpixel((0, 0))
             return answer(
                 "Alpha" if color[0] > color[2] else "Beta",
@@ -64,29 +62,32 @@ class ClassifierTests(unittest.TestCase):
             classifier.resolve("Browser", other, self.local).parts[2], "Beta"
         )
         classifier.resolve("Browser", self.image, self.local)
-        self.assertEqual(len(calls), 3)
+        self.assertEqual(len(calls), 2)
 
-    def test_malformed_timeout_and_unreadable_return_local(self):
-        for request in (
-            lambda *a, **k: "bad json",
-            lambda *a, **k: (_ for _ in ()).throw(TimeoutError()),
+    def test_malformed_unavailable_and_unreadable_return_local(self):
+        for outcome, cools_down in (
+            ({"return_value": "bad json"}, False),  # Only this capture is affected.
+            ({"side_effect": TimeoutError()}, True),
+            ({"side_effect": RuntimeError("Not logged in")}, True),
         ):
-            classifier = HaikuClassifier(self.router, request=request)
+            classifier = HaikuClassifier(self.router, request=Mock(**outcome))
             self.assertEqual(
                 classifier.resolve("Browser", self.image, self.local), self.local
             )
-            self.assertGreater(classifier.retry_at, 0)
+            self.assertEqual(classifier.retry_at > 0, cools_down)
         classifier = HaikuClassifier(self.router, request=lambda *a, **k: answer())
         self.assertEqual(
             classifier.resolve("Browser", self.root / "missing.png", self.local),
             self.local,
         )
 
-    def test_title_evidence_and_paths(self):
+    def test_evidence_and_paths(self):
         self.assertEqual(
-            _parse(answer("../escape", "Chapter 1", category="Manga"), "Browser"), {}
+            _parse(answer("../escape", category="Manga")), {"category": "Manga"}
         )
-        self.assertEqual(_parse(answer("invented", category="Manga"), "Browser"), {})
+        unsupported = json.loads(answer("Invented", category="Manga"))
+        unsupported["quotes"]["subject"] = "Something else"
+        self.assertNotIn("subject", _parse(json.dumps(unsupported)))
         classifier = HaikuClassifier(
             self.router,
             request=lambda *a, **k: answer(
@@ -98,44 +99,12 @@ class ClassifierTests(unittest.TestCase):
             result.parts, ("Browser", "Manga", "Moonlit Teapot", "Episode 8")
         )
 
-    def test_bulk_titles_share_one_request_and_validate_evidence(self):
-        response = []
-        for index, subject in enumerate(("Example", "Another")):
-            item = json.loads(answer(subject=subject, category="Gaming"))
-            item["id"] = index
-            response.append(item)
-        request = Mock(return_value=json.dumps(response))
-        classifier = HaikuClassifier(Mock(), request=request)
-        self.assertTrue(classifier.prepare_titles(["Example", "Another", "Example"]))
-        self.assertEqual(request.call_count, 1)
-        self.assertEqual(classifier.title_cache["Example"]["subject"], "Example")
-        self.assertEqual(classifier.title_cache["Another"]["subject"], "Another")
-
-    def test_bulk_rejects_duplicate_ids(self):
-        item = json.loads(answer(subject="Example", category="Gaming"))
-        item["id"] = 0
-        classifier = HaikuClassifier(
-            Mock(), request=Mock(return_value=json.dumps([item, item]))
-        )
-        self.assertFalse(classifier.prepare_titles(["Example", "Another"]))
-        self.assertEqual(len(classifier.title_cache), 0)
-
-    def test_generic_subject_requires_image_and_cannot_be_used_as_subject(self):
-        calls = []
-
-        def request(prompt, image=None, **kwargs):
-            calls.append(image)
-            return (
-                answer("Greenshot", category="Application")
-                if image is None
-                else answer("Greenshot", category="Gaming")
-            )
-
+    def test_generic_subject_is_not_used_as_a_folder(self):
+        request = Mock(return_value=answer("Greenshot", category="Gaming"))
         classifier = HaikuClassifier(self.router, request=request)
         self.assertEqual(
             classifier.resolve("Greenshot", self.image, self.local), self.local
         )
-        self.assertEqual(len(calls), 2)
 
     def test_native_and_browser_categories_preserve_context(self):
         classifier = HaikuClassifier(
@@ -155,8 +124,8 @@ class ClassifierTests(unittest.TestCase):
         for local, title, subject, site, category, expected in (
             (Route((), "unknown", True), "MyGame", "MyGame", "MyGame", "Gaming",
              ("Games", "MyGame")),
-            (self.local, "Plans — Ablaze Floorp", "Plans", "Ablaze Floorp", "AI",
-             ("Browser", "AI", "Plans")),
+            (self.local, "Plans — Ablaze Floorp", "Plans", "Ablaze Floorp", "Video",
+             ("Browser", "Video", "Plans")),
         ):
             reply = answer(subject, site=site, category=category)
             classifier = HaikuClassifier(self.router, request=Mock(return_value=reply))
@@ -192,8 +161,6 @@ class ClassifierTests(unittest.TestCase):
         local = self.router.classify("Greenshot")
 
         def request(prompt, image=None, **kwargs):
-            if image is None:
-                return answer()
             return answer("Example Series", "Chapter 8", "MangaDex", "Manga")
 
         result = HaikuClassifier(self.router, request=request).resolve(
@@ -233,27 +200,26 @@ class ClassifierTests(unittest.TestCase):
             "CLAUDE_CODE_SESSION_ID": "test-value",
             "CLAUDE_CONFIG_DIR": "C:/config",
         }
-        for image, effort in ((None, "low"), (b"pixels", "medium")):
-            with (
-                patch.dict("os.environ", inherited),
-                patch.object(haiku_classifier, "_executable", return_value="claude"),
-                patch.object(
-                    haiku_classifier.subprocess, "run", return_value=Mock(stdout=output)
-                ) as run,
-            ):
-                self.assertEqual(_request("hi", image, "image/jpeg"), "{}")
-            command, options = run.call_args.args[0], run.call_args.kwargs
-            self.assertEqual(command[command.index("--model") + 1], "claude-haiku-5-5")
-            self.assertEqual(command[command.index("--effort") + 1], effort)
-            self.assertEqual(command[command.index("--tools") + 1], "")
-            self.assertNotIn("ANTHROPIC_API_KEY", options["env"])
-            self.assertNotIn("CLAUDE_CODE_SESSION_ID", options["env"])
-            self.assertEqual(options["env"]["CLAUDE_CONFIG_DIR"], "C:/config")
-            content = json.loads(options["input"])["message"]["content"]
-            self.assertEqual(
-                [block["type"] for block in content],
-                ["text"] if image is None else ["image", "text"],
-            )
+        with (
+            patch.dict("os.environ", inherited),
+            patch.object(haiku_classifier, "_executable", return_value="claude"),
+            patch.object(
+                haiku_classifier.subprocess, "run", return_value=Mock(stdout=output)
+            ) as run,
+        ):
+            self.assertEqual(_request("hi", b"pixels"), "{}")
+        command, options = run.call_args.args[0], run.call_args.kwargs
+        self.assertEqual(command[command.index("--model") + 1], "claude-haiku-5-5")
+        self.assertEqual(command[command.index("--effort") + 1], "medium")
+        self.assertEqual(command[command.index("--tools") + 1], "")
+        self.assertNotIn("ANTHROPIC_API_KEY", options["env"])
+        self.assertNotIn("CLAUDE_CODE_SESSION_ID", options["env"])
+        self.assertEqual(options["env"]["CLAUDE_CONFIG_DIR"], "C:/config")
+        content = json.loads(options["input"])["message"]["content"]
+        self.assertEqual(
+            [block["type"] for block in content],
+            ["image", "text"],
+        )
 
     def test_reply_rejects_errors_other_models_and_missing_results(self):
         def output(model=MODEL, **result):
@@ -279,7 +245,7 @@ class ClassifierTests(unittest.TestCase):
             patch.object(haiku_classifier.subprocess, "run", side_effect=expired),
             self.assertRaises(TimeoutError),
         ):
-            _request("hi", timeout=1)
+            _request("hi", b"pixels", timeout=1)
 
     def test_grouped_known_folder_reused_by_classifier(self):
         (self.root / "Games" / "Onimusha").mkdir(parents=True)

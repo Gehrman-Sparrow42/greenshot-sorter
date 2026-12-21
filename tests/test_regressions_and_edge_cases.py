@@ -40,7 +40,8 @@ def test_daily_batch_recovers_same_day_after_failure_and_cooldown(tmp_path, monk
     assert pending is not None and len(pending) == 1
 
     failing_classifier = Mock()
-    failing_classifier.prepare_titles.return_value = False
+    failing_classifier.retry_at = time.monotonic() + 300
+    failing_classifier.resolve.return_value = route
     daily_batch.run(archive, unsorted, Routing(archive), pending, failing_classifier, now=day2)
 
     # Immediate re-claim respects short retry backoff, NOT 24h self-lockout
@@ -53,7 +54,6 @@ def test_daily_batch_recovers_same_day_after_failure_and_cooldown(tmp_path, monk
 
     # Also test cooldown during _process_group releases claim cleanly for same-day recovery
     cooldown_classifier = Mock()
-    cooldown_classifier.prepare_titles.return_value = True
     cooldown_classifier.retry_at = time.monotonic() + 300
     cooldown_classifier.resolve.return_value = route
     daily_batch.run(archive, unsorted, Routing(archive), recovered_pending, cooldown_classifier, now=retry_time)
@@ -64,7 +64,6 @@ def test_daily_batch_recovers_same_day_after_failure_and_cooldown(tmp_path, monk
 
     # Once run finishes cleanly without errors/cooldown, same-day re-claim stops until next day
     ok_classifier = Mock()
-    ok_classifier.prepare_titles.return_value = True
     ok_classifier.retry_at = 0
     ok_classifier.resolve.return_value = Route(("Browser", "Docs"), "resolved")
     daily_batch.run(archive, unsorted, Routing(archive), third_pending, ok_classifier, now=later_same_day)
@@ -161,5 +160,5 @@ def test_model_temporary_directory_uses_ignore_cleanup_errors(monkeypatch, tmp_p
     monkeypatch.setattr(haiku_classifier.subprocess, "run", lambda *a, **k: Mock(stdout=""))
     monkeypatch.setattr(haiku_classifier, "_executable", lambda: "claude")
     with pytest.raises(RuntimeError, match="without a result"):
-        haiku_classifier._request("hi", timeout=1)
+        haiku_classifier._request("hi", b"x", timeout=1)
     assert captured.get("ignore_cleanup_errors") is True

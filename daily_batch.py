@@ -1,4 +1,4 @@
-"""Durable queue and periodic (every 3 Istanbul days) Haiku scheduling."""
+"""Durable queue and periodic (daily, Istanbul time) Haiku scheduling."""
 
 import json
 import logging
@@ -56,7 +56,7 @@ def _save(state):
         temporary.unlink(missing_ok=True)
 
 
-BATCH_INTERVAL_DAYS = 3
+BATCH_INTERVAL_DAYS = 1
 MAX_DAILY_FAILURES = 5
 RETRY_BACKOFF_BASE_SECONDS = 60
 RETRY_BACKOFF_MAX_SECONDS = 600
@@ -272,9 +272,6 @@ def run(root, unsorted, router, pending, classifier, *, now=None):
     try:
         for start in range(0, len(items), 30):
             group = items[start : start + 30]
-            if not classifier.prepare_titles(item["title"] for _, item in group):
-                _release_failed_claim(root, date, now=now)
-                return
             _process_group(
                 root,
                 unsorted,

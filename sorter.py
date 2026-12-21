@@ -150,6 +150,22 @@ def record_capture(index, source, target, title, info, route):
         stream.write(json.dumps(entry, ensure_ascii=False) + "\n")
 
 
+def learn_programs(index, router):
+    """Restore which folder each program was last filed in, if it still exists."""
+    try:
+        lines = Path(index).read_text(encoding="utf-8").splitlines()
+    except FileNotFoundError:
+        return
+    for line in lines:
+        try:
+            entry = json.loads(line)
+            parts = tuple(entry["route"].split("/"))
+            if not entry["unresolved"] and router.root.joinpath(*parts).is_dir():
+                router.learn(entry["process"], parts)
+        except (ValueError, KeyError, TypeError, AttributeError):
+            logger.warning("Skipping unreadable capture index entry")
+
+
 def destination(root, unsorted, route):
     if not route.parts:
         return unsorted
@@ -379,6 +395,8 @@ class Inbox(FileSystemEventHandler):
                 info.process_name if info else None,
             )
             target = self.move(path, expected, route, name)
+            if target and info and not route.unresolved:
+                self.router.learn(info.process_name, route.parts)
             if target and self.index:
                 try:
                     record_capture(self.index, path, target, title, info, route)
@@ -535,7 +553,12 @@ def main():
                 handlers=[handler],
                 format="%(asctime)s - %(levelname)s - %(message)s",
             )
-            router = Routing(root, corrections if corrections.exists() else None)
+            from windows_apps import is_game
+
+            router = Routing(
+                root, corrections if corrections.exists() else None, is_game
+            )
+            learn_programs(CAPTURE_INDEX, router)
             if args.run_flash_batch:
                 from haiku_classifier import HaikuClassifier
 

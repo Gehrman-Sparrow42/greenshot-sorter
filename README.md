@@ -1,6 +1,6 @@
 # Greenshot Sorter
 
-A Windows background watcher that files screenshots from the top level of the screenshot archive. Captures come from [ShareX](https://getsharex.com/) (GPL-3.0), which replaced Greenshot because Greenshot's captures look washed out on HDR displays. The sorter uses the window title and process name that ShareX records, optional personal corrections and, for ambiguous captures, Claude Haiku 5.5 through the official Claude CLI. Older Greenshot captures in the archive keep working.
+A Windows background watcher that files screenshots from the top level of the screenshot archive. Captures come from [ShareX](https://getsharex.com/) (GPL-3.0), which replaced Greenshot because Greenshot's captures look washed out on HDR displays. The sorter uses the window title and process name that ShareX records, Windows' own list of games, optional personal corrections and, for web pages it cannot place, Claude Haiku 5.5 through the official Claude CLI. Older Greenshot captures in the archive keep working.
 
 ## Architecture
 
@@ -11,14 +11,12 @@ flowchart LR
     A --> B[Local title rules and corrections]
     B --> C[Collision-safe move]
     B -->|Ambiguous| D[Persistent queue]
-    D --> E[Haiku title batch]
-    E -->|Evidence needed| F[Image request]
+    D --> E[Haiku reads image and title]
     E --> G[Validate route and move]
-    F --> G
     G -->|Unresolved or failed| D
 ```
 
-Local rules file captures immediately; a separate worker revisits unresolved captures. Archive preview applies local rules without moving files. See [routing.py](routing.py), [sorter.py](sorter.py), [sharex_history.py](sharex_history.py), [daily_batch.py](daily_batch.py), and [haiku_classifier.py](haiku_classifier.py) for the routing, watcher, capture metadata, scheduling, and model integration.
+Local rules file captures immediately; a separate worker revisits unresolved captures. Archive preview applies local rules without moving files. See [routing.py](routing.py), [sorter.py](sorter.py), [sharex_history.py](sharex_history.py), [windows_apps.py](windows_apps.py), [daily_batch.py](daily_batch.py), and [haiku_classifier.py](haiku_classifier.py) for the routing, watcher, capture metadata, game detection, scheduling, and model integration.
 
 ## Capture setup (ShareX)
 
@@ -80,13 +78,23 @@ The preview records the current folder, proposed folder, reason and whether a li
 
 ## Teach the sorter a correction
 
-Copy `corrections.example.json` to `corrections.json`, edit it, then restart the watcher. Use `exact_titles` to map a complete window title to an array of folder names under the archive. Use `series_aliases` to map alternate series spellings to the same name while retaining the detected installment, or `site_aliases` to map alternate reader-site names. The local corrections file is excluded from Git.
+Copy `corrections.example.json` to `corrections.json`, edit it, then restart the watcher. Use `exact_titles` to map a complete window title to an array of folder names under the archive. Use `processes` to send every window of a program to one folder. Use `series_aliases` to map alternate series spellings to the same name while retaining the detected installment, or `site_aliases` to map alternate reader-site names. The local corrections file is excluded from Git.
+
+## Programs and games
+
+Captures of desktop programs never need the model. The process name ShareX records decides:
+
+- A program that was filed before keeps its folder even when its window title changes. This is read from `capture_index.jsonl`; deleting or renaming the folder makes the sorter forget it.
+- A game goes to `Games\<name>`. A process counts as a game when Windows Game Bar has listed it, its name is an Unreal Engine shipping build, or it runs from a game library folder or beside `UnityPlayer.dll`.
+- Any other program goes to `Applications\<name>`.
+
+Programs that host unrelated content, such as `javaw`, are left to the model, as are captures without a recorded process.
 
 ## Haiku fallback
 
-The watcher files each capture immediately using local rules. Unresolved captures are recorded in a local persistent queue and revisited every 3 days after midnight in Istanbul (UTC+3); set `GREENSHOT_FLASH_INTERVAL_DAYS` to change the interval. If the watcher was stopped at midnight, it catches up when next started. A separate worker keeps local filing responsive. The last run date is saved, so restarting the watcher does not repeat the run. A failed run is retried with a short backoff; unresolved items stay queued for the next one.
+The watcher files each capture immediately using local rules. Unresolved captures are recorded in a local persistent queue and revisited daily after midnight in Istanbul (UTC+3); set `GREENSHOT_FLASH_INTERVAL_DAYS` to change the interval. If the watcher was stopped at midnight, it catches up when next started. A separate worker keeps local filing responsive. The last run date is saved, so restarting the watcher does not repeat the run. A failed run is retried with a short backoff; unresolved items stay queued for the next one.
 
-A run groups up to 30 unique titles per request to `claude-haiku-5-5` at low effort, using the signed-in Claude CLI in headless mode with tools, settings and plugins off. Captures needing visual evidence may require additional image-specific requests, sent at medium effort. A batch is therefore a scheduled collection of requests, not necessarily a single model call. Results are validated locally and files are moved without overwriting existing captures. The queue and run date are stored in `.flash_batch.json` beside the script, excluded from Git. The queue file, `--run-flash-batch` and the `GREENSHOT_FLASH*` variables keep the name of the earlier Gemini Flash backend so existing setups continue to work.
+Each capture is one request to `claude-haiku-5-5` at medium effort with the image and its window title, using the signed-in Claude CLI in headless mode with tools, settings and plugins off. Web pages are filed by category from a fixed list (`Browser\Study`, `Browser\AI`, and so on), with a site folder only for known sites; manga, videos and games are filed by title. Results are validated locally and files are moved without overwriting existing captures. The queue and run date are stored in `.flash_batch.json` beside the script, excluded from Git. The queue file, `--run-flash-batch` and the `GREENSHOT_FLASH*` variables keep the name of the earlier Gemini Flash backend so existing setups continue to work.
 
 To run the pending queue immediately, stop the watcher and run `python sorter.py --run-flash-batch`. This marks today as run. The command does not scan or enqueue the archive. Windows allows only one watcher or manual batch for the same inbox at a time.
 
@@ -103,7 +111,7 @@ The sorter reads Windows environment variables at startup. `.env.example` lists 
 | `GREENSHOT_LOG_FILE` | `greenshot_sorter.log` beside the script |
 | `GREENSHOT_CORRECTIONS` | `corrections.json` beside the script, when present |
 | `GREENSHOT_FLASH` | `1` (enabled for queued captures) |
-| `GREENSHOT_FLASH_INTERVAL_DAYS` | `3` |
+| `GREENSHOT_FLASH_INTERVAL_DAYS` | `1` |
 | `GREENSHOT_SHAREX_HISTORY` | `Documents\ShareX\History.db` in the user profile |
 | `GREENSHOT_CAPTURE_INDEX` | `capture_index.jsonl` beside the script |
 

@@ -1,4 +1,5 @@
 import tempfile
+import time
 import unittest
 from datetime import datetime, timezone
 from pathlib import Path
@@ -31,17 +32,14 @@ class BatchTests(unittest.TestCase):
                 self.root, now=datetime(2026, 11, 4, 20, 59, tzinfo=timezone.utc)
             )
         )
-        # Days +1 and +2 remain deferred under the 3-day batch interval.
-        self.assertIsNone(
-            daily_batch.claim(
-                self.root, now=datetime(2026, 11, 5, 9, tzinfo=timezone.utc)
-            )
-        )
-        self.assertIsNone(
-            daily_batch.claim(
-                self.root, now=datetime(2026, 11, 6, 9, tzinfo=timezone.utc)
-            )
-        )
+        # A longer configured interval defers the days in between.
+        with patch.dict("os.environ", {"GREENSHOT_FLASH_INTERVAL_DAYS": "3"}):
+            for day in (5, 6):
+                self.assertIsNone(
+                    daily_batch.claim(
+                        self.root, now=datetime(2026, 11, day, 9, tzinfo=timezone.utc)
+                    )
+                )
         pending = daily_batch.claim(
             self.root, now=datetime(2026, 11, 7, 9, tzinfo=timezone.utc)
         )
@@ -77,7 +75,6 @@ class BatchTests(unittest.TestCase):
         daily_batch.enqueue(self.root, self.path, "title", self.route)
         pending = daily_batch.claim(self.root, force=True)
         classifier = Mock()
-        classifier.prepare_titles.return_value = True
         classifier.resolve.return_value = self.route
         daily_batch.run(
             self.root, self.root / "Unsorted", Routing(self.root), pending, classifier
@@ -106,18 +103,20 @@ class BatchTests(unittest.TestCase):
         daily_batch.run(
             self.root, self.root / "Unsorted", Routing(self.root), pending, classifier
         )
-        classifier.prepare_titles.assert_not_called()
+        classifier.resolve.assert_not_called()
         self.assertEqual(daily_batch.claim(self.root, force=True), {})
 
-    def test_bulk_failure_retains_queue(self):
+    def test_unavailable_model_retains_queue_and_releases_claim(self):
         daily_batch.enqueue(self.root, self.path, "title", self.route)
         pending = daily_batch.claim(self.root, force=True)
         classifier = Mock()
-        classifier.prepare_titles.return_value = False
+        classifier.resolve.return_value = self.route
+        classifier.retry_at = time.monotonic() + 300
         daily_batch.run(
             self.root, self.root / "Unsorted", Routing(self.root), pending, classifier
         )
-        classifier.resolve.assert_not_called()
+        entry = daily_batch._load()["roots"][str(self.root.resolve())]
+        self.assertEqual(entry["failures"], 1)
         self.assertEqual(len(daily_batch.claim(self.root, force=True)), 1)
 
     def test_locally_resolved_pending_item_reroutes_without_classifier(self):
@@ -132,7 +131,6 @@ class BatchTests(unittest.TestCase):
         daily_batch.run(
             self.root, unsorted, Routing(self.root), pending, classifier
         )
-        classifier.prepare_titles.assert_not_called()
         classifier.resolve.assert_not_called()
         self.assertFalse(capture.exists())
         self.assertTrue((self.root / "Games" / "Apex Legends" / capture.name).is_file())

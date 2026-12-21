@@ -2,6 +2,9 @@
   "exact_titles": {
     "Example application window": ["Example Application"]
   },
+  "processes": {
+    "ExampleGame.exe": ["Games", "Example Game"]
+  },
   "series_aliases": {
     "Example abbreviated series": "Example Series"
   },

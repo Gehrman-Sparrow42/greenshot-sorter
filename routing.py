@@ -35,6 +35,11 @@ def _key(value: str) -> str:
     return re.sub(r"\s+", " ", unicodedata.normalize("NFKC", value)).strip().casefold()
 
 
+def _compact(value: str) -> str:
+    """Key that ignores spaces and punctuation, so SilverPalace matches Silver Palace."""
+    return "".join(c for c in _key(value) if c.isalnum())
+
+
 SITES = {
     "mangadex": "MangaDex",
     "asura scans": "Asura Scans",
@@ -119,6 +124,9 @@ PLATFORMS = {
     "twitter": ("Social", "Twitter"),
     "google gemini": ("AI", "Google Gemini"),
     "grok": ("AI", "Grok"),
+    "chatgpt": ("AI", "ChatGPT"),
+    "claude": ("AI", "Claude"),
+    "github": ("Development", "GitHub"),
     "whatsapp": ("Social", "WhatsApp"),
     "colab": ("Docs", "Colab"),
 }
@@ -132,30 +140,51 @@ BROWSER_PROCESSES = {
     "thorium", "librewolf", "waterfox", "floorp",
 }
 PLAYER_PROCESSES = {"potplayer", "potplayer64", "potplayermini", "potplayermini64"}
+# These run many unrelated programs, so their name says nothing about the content.
+HOST_PROCESSES = {
+    "applicationframehost", "wwahost", "msedgewebview2", "java", "javaw", "python",
+    "pythonw", "electron", "nw", "hl2", "dosbox", "retroarch",
+}
+SYSTEM_APPS = {
+    "explorer": "Windows",
+    "searchhost": "Windows",
+    "startmenuexperiencehost": "Windows",
+    "shellexperiencehost": "Windows",
+    "shellhost": "Windows",
+    "lockapp": "Windows",
+    "taskmgr": "Task Manager",
+}
+UNREAL_GAME = re.compile(r"(?i)[-_](?:win64|win32|wingdk)[-_]shipping$")
 
 
 def process_key(process: str) -> str:
     return re.sub(r"(?i)\.exe$", "", _key(process or ""))
 
 
+def _spaced(name: str) -> str:
+    """Split a single CamelCase word; leave names that already have spaces alone."""
+    if " " in name:
+        return name
+    return re.sub(r"(?<=[a-z]{2})(?=[A-Z][a-z]{2})", " ", name)
+
+
 class Routing:
-    def __init__(self, root: Path, corrections: Path | None = None):
+    def __init__(self, root: Path, corrections: Path | None = None, is_game=None):
         self.root = Path(root)
+        self.is_game = is_game or (lambda process: False)
+        self.learned: dict[str, tuple[str, ...]] = {}
         data = {}
         if corrections is not None and Path(corrections).exists():
             with Path(corrections).open(encoding="utf-8-sig") as file:
                 data = json.load(file)
-        self.exact = {}
-        for title, parts in data.get("exact_titles", {}).items():
-            if not isinstance(parts, list) or any(
-                not isinstance(p, str)
-                or not p
-                or safe_component(p) != p
-                or _key(p) == "unsorted"
-                for p in parts
-            ):
-                raise ValueError(f"Invalid correction route for {title!r}")
-            self.exact[_key(title)] = tuple(parts)
+        self.exact = {
+            _key(title): self._correction(title, parts)
+            for title, parts in data.get("exact_titles", {}).items()
+        }
+        self.process_routes = {
+            process_key(process): self._correction(process, parts)
+            for process, parts in data.get("processes", {}).items()
+        }
         self.series_aliases = self._aliases(data.get("series_aliases", {}))
         self.site_aliases = {_key(k): v for k, v in SITES.items()}
         self.site_aliases.update(self._aliases(data.get("site_aliases", {})))
@@ -190,6 +219,22 @@ class Routing:
                     and safe_component(p.name) == p.name
                 ):
                     self.grouped_known.setdefault(_key(p.name), (group_name, p.name))
+        self.compact_known = {
+            _compact(key): parts
+            for key, parts in [
+                *self.grouped_known.items(),
+                *((key, (name,)) for key, name in self.known.items()),
+            ]
+            if len(_compact(key)) >= 4
+        }
+        self.site_names = {
+            _compact(name): name
+            for name in [
+                "YouTube",
+                *(parts[1] for parts in PLATFORMS.values()),
+                *self.site_aliases.values(),
+            ]
+        }
         manga = self.root / "Browser" / "Manga"
         self.series = (
             {_key(p.name): p.name for p in manga.iterdir() if p.is_dir()}
@@ -201,6 +246,22 @@ class Routing:
             for p in old_manga.iterdir():
                 if p.is_dir():
                     self.series.setdefault(_key(p.name), p.name)
+
+    @staticmethod
+    def _correction(name: str, parts: object) -> tuple[str, ...]:
+        if (
+            not isinstance(parts, list)
+            or not parts
+            or any(
+                not isinstance(p, str)
+                or not p
+                or safe_component(p) != p
+                or _key(p) == "unsorted"
+                for p in parts
+            )
+        ):
+            raise ValueError(f"Invalid correction route for {name!r}")
+        return tuple(parts)
 
     @staticmethod
     def _aliases(mapping: dict) -> dict[str, str]:
@@ -222,7 +283,17 @@ class Routing:
 
     def canonical_site(self, value: str) -> str:
         value = safe_component(value)
-        return self.site_aliases.get(_key(value), value)
+        return self.site_aliases.get(_key(value)) or self.known_site(value) or value
+
+    def known_site(self, value: str) -> str:
+        """Map a site name or domain (chatgpt.com) to its folder name, if it has one."""
+        domain = re.fullmatch(r"(?i)(?:www\.)?([\w-]+)(?:\.[a-z]{2,})+", value.strip())
+        for name in (value, domain[1] if domain else ""):
+            if _key(name) in self.site_aliases:
+                return self.site_aliases[_key(name)]
+            if _compact(name) in self.site_names:
+                return self.site_names[_compact(name)]
+        return ""
 
     def _site(self, title: str) -> tuple[str, str]:
         text = _key(title)
@@ -238,10 +309,9 @@ class Routing:
         value = re.sub(r"(?i)\s*[-|–—_]\s*read online\b.*$", "", value)
         return safe_component(value.strip(" -_|–—:·"))
 
-    def _native_process_route(self, process: str) -> tuple[str, ...] | None:
-        key = _key(process)
-        if not key or key in GENERIC_TITLES:
-            return None
+    def _known_route(self, name: str) -> tuple[str, ...] | None:
+        """Return an existing game or application folder for a name or its alias."""
+        key = _key(name)
         if key in self.known:
             return (self.known[key],)
         if key in self.grouped_known:
@@ -251,7 +321,53 @@ class Routing:
             if _key(game) in self.known:
                 return (self.known[_key(game)],)
             return self.grouped_known.get(_key(game), (game,))
-        return None
+        return self.compact_known.get(_compact(name))
+
+    def _native_process_route(self, process: str) -> tuple[str, ...] | None:
+        key = _key(process)
+        if not key or key in GENERIC_TITLES:
+            return None
+        return self.learned.get(key) or self._known_route(process)
+
+    def learn(self, process: str, parts: tuple[str, ...]) -> None:
+        """Keep sending a program to the same folder when its window title changes."""
+        key = process_key(process)
+        if (
+            key
+            and key not in BROWSER_PROCESSES | PLAYER_PROCESSES | HOST_PROCESSES
+            and len(parts) == 2
+            and parts[0] in ("Games", "Applications")
+        ):
+            self.learned[key] = tuple(parts)
+
+    def _new_program_route(self, title: str, process: str) -> tuple[str, ...] | None:
+        """Name a folder for a program seen for the first time."""
+        key = process_key(process)
+        if key in SYSTEM_APPS:
+            return ("Applications", SYSTEM_APPS[key])
+        name = re.sub(r"(?i)\.exe$", "", process.strip())
+        if UNREAL_GAME.search(name) or self.is_game(name):
+            fallback = re.sub(r"(?i)[-_]?client$", "", UNREAL_GAME.sub("", name))
+            label = re.sub(r"\s*\([^)]*\)|[®™©]|\s+-\s+Direct3D.*$|[\s_]+DX1[12]$", "", title)
+            label = safe_component(label)
+            if (
+                not any(c.isalnum() for c in label)
+                or len(label) > 60
+                or _key(label) in GENERIC_TITLES
+            ):
+                label = safe_component(fallback)
+            label = _spaced(label)
+            return (self._known_route(label) or ("Games", label)) if label else None
+        wanted = _compact(name)
+        for segment in reversed(re.split(r"\s+[-|–—]\s+", title)):
+            segment = safe_component(re.sub(r"^\s*(?:\(\d+\)|[●•*])\s*", "", segment))
+            part = _compact(segment)
+            if 3 <= len(part) <= 40 and (part in wanted or wanted in part):
+                return ("Applications", segment)
+        label = safe_component(_spaced(name))
+        if not label:
+            return None
+        return ("Applications", label[0].upper() + label[1:])
 
     def classify(self, title: str, process: str = "") -> Route:
         """Route a window title, using the capturing process name as extra evidence."""
@@ -259,10 +375,18 @@ class Routing:
         proc = process_key(process)
         if _key(title) in self.exact:
             return Route(self.exact[_key(title)], "exact correction")
+        if proc in self.process_routes:
+            return Route(self.process_routes[proc], "program correction")
         if not title:
             native_route = self._native_process_route(proc)
             if native_route:
                 return Route(native_route, "known application or game")
+            if proc and proc not in (
+                BROWSER_PROCESSES | PLAYER_PROCESSES | HOST_PROCESSES
+            ):
+                new_route = self._new_program_route("", process)
+                if new_route:
+                    return Route(new_route, "new application or game")
             return Route((), "empty title", True)
         player = re.search(
             r"(?i)(?:(?:\s*[-|–—_]\s*|^)potplayer|\.(?:mkv|mp4|avi|webm|ts|flv)\s*[-|–—_]\s*(?:p(?:o(?:t(?:p(?:l(?:a(?:y(?:e(?:r)?)?)?)?)?)?)?)?)?)\s*$",
@@ -298,31 +422,27 @@ class Routing:
                 parts
                 for key, parts in PLATFORMS.items()
                 if re.search(
-                    r"(?:^|[-–—_|]\s*|^\(\d+\)\s*)" + re.escape(key) + r"$",
+                    r"(?:^|[-–—_|·]\s*|^\(\d+\)\s*)" + re.escape(key) + r"$",
                     _key(web_title),
                 )
             ),
             None,
         )
-        is_web = bool(browser or site or youtube or other_site)
+        # The recorded process outranks words in a native window's title, such as a
+        # chat about a game. A browser suffix still wins for unlisted browsers.
+        program = bool(proc) and not browser and proc not in (
+            BROWSER_PROCESSES | HOST_PROCESSES
+        )
+        is_web = not program and bool(browser or site or youtube or other_site)
         # Native names are exact, including legacy version/build suffix cleanup.
         native = re.sub(
             r"(?i)\s+(?:v\d[\d.\-v]*|plus\s+\d+\s+trainer.*|build\s+\d+.*|patch\s+[\d.]+.*)$",
             "",
             title,
         ).strip()
-        native_route = (
-            (self.known[_key(native)],)
-            if _key(native) in self.known
-            else self.grouped_known.get(_key(native))
-        )
-        if not native_route and _key(native) in GAME_ALIASES:
-            aliased = GAME_ALIASES[_key(native)]
-            native_route = (
-                (self.known[_key(aliased)],)
-                if _key(aliased) in self.known
-                else self.grouped_known.get(_key(aliased), (aliased,))
-            )
+        native_route = self._known_route(native)
+        if program and not native_route:
+            native_route = self._native_process_route(proc)
         game = next(
             (
                 mapped
@@ -331,14 +451,13 @@ class Routing:
             ),
             "",
         )
-        if not is_web and not native_route and game:
-            native_route = (
-                (self.known[_key(game)],)
-                if _key(game) in self.known
-                else self.grouped_known.get(_key(game), (game,))
-            )
-        if not is_web and not native_route:
-            native_route = self._native_process_route(proc)
+        if (
+            game
+            and not is_web
+            and not native_route
+            and (not program or UNREAL_GAME.search(proc) or self.is_game(proc))
+        ):
+            native_route = self._known_route(game) or (game,)
         if not is_web and native_route:
             return Route(native_route, "known application or game")
         in_browser = bool(browser) or proc in BROWSER_PROCESSES
@@ -353,6 +472,10 @@ class Routing:
                 show = safe_component(release[1].replace(".", " "))
                 if show:
                     return Route(("Media", show), "episode release filename")
+            if program:
+                new_route = self._new_program_route(native, process)
+                if new_route:
+                    return Route(new_route, "new application or game")
 
         chapter = CHAPTER.search(web_title)
         strong_marker = chapter and _key(chapter.group(1)) in {
