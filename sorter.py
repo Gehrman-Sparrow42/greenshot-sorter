@@ -199,13 +199,13 @@ def preview(archive, unsorted, router, stream):
                 if target.is_relative_to(archive)
                 else target
             )
-            status = "needs Flash" if route.unresolved else "local"
+            status = "needs Haiku" if route.unresolved else "local"
             writer.writerow(
                 (name, base.relative_to(archive), relative, status, route.reason)
             )
             counts["images"] += 1
             counts["different folder"] += target != base
-            counts["needs Flash"] += route.unresolved
+            counts["needs Haiku"] += route.unresolved
     return counts
 
 
@@ -333,7 +333,7 @@ class Inbox(FileSystemEventHandler):
         self.router = router
         self.flash = flash
         self.local_worker = ThreadPoolExecutor(1, thread_name_prefix="greenshot-local")
-        self.ai_worker = ThreadPoolExecutor(1, thread_name_prefix="greenshot-flash")
+        self.ai_worker = ThreadPoolExecutor(1, thread_name_prefix="greenshot-haiku")
         self.pending = set()
         self.lock = threading.Lock()
 
@@ -443,14 +443,14 @@ def single_watcher(root):
 
 
 def watch(root, unsorted, router):
-    from flash_classifier import FlashClassifier
+    from haiku_classifier import HaikuClassifier
 
     enabled = os.getenv("GREENSHOT_FLASH", "1").lower() not in {"0", "off", "false"}
     inbox = Inbox(
         root,
         unsorted,
         router,
-        FlashClassifier(router) if enabled else None,
+        HaikuClassifier(router) if enabled else None,
         history=ShareXHistory(),
         index=CAPTURE_INDEX,
     )
@@ -459,7 +459,7 @@ def watch(root, unsorted, router):
     observer.start()
     try:
         logger.info(
-            "Watching %s (Flash batch every %s days: %s)",
+            "Watching %s (Haiku batch every %s days: %s)",
             root,
             daily_batch._interval_days(),
             "enabled" if enabled else "disabled",
@@ -518,7 +518,7 @@ def main():
             counts = preview(root, unsorted, router, sys.stdout)
         print(
             f"{counts['images']} images, {counts['different folder']} different folders, "
-            f"{counts['needs Flash']} need Flash, 0 model calls.",
+            f"{counts['needs Haiku']} need Haiku, 0 model calls.",
             file=sys.stderr,
         )
         return
@@ -537,11 +537,11 @@ def main():
             )
             router = Routing(root, corrections if corrections.exists() else None)
             if args.run_flash_batch:
-                from flash_classifier import FlashClassifier
+                from haiku_classifier import HaikuClassifier
 
                 pending = daily_batch.claim(root, force=True)
                 daily_batch.run(
-                    root, unsorted, router, pending, FlashClassifier(router)
+                    root, unsorted, router, pending, HaikuClassifier(router)
                 )
             else:
                 watch(root, unsorted, router)

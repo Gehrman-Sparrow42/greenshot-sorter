@@ -1,6 +1,6 @@
 # Greenshot Sorter
 
-A Windows background watcher that files screenshots from the top level of the screenshot archive. Captures come from [ShareX](https://getsharex.com/) (GPL-3.0), which replaced Greenshot because Greenshot's captures look washed out on HDR displays. The sorter uses the window title and process name that ShareX records, optional personal corrections and, for ambiguous captures, Gemini Flash Medium through the official Antigravity CLI. Older Greenshot captures in the archive keep working.
+A Windows background watcher that files screenshots from the top level of the screenshot archive. Captures come from [ShareX](https://getsharex.com/) (GPL-3.0), which replaced Greenshot because Greenshot's captures look washed out on HDR displays. The sorter uses the window title and process name that ShareX records, optional personal corrections and, for ambiguous captures, Claude Haiku 5.5 through the official Claude CLI. Older Greenshot captures in the archive keep working.
 
 ## Architecture
 
@@ -10,15 +10,15 @@ flowchart LR
     H[(ShareX History.db)] -->|full title, process| B
     A --> B[Local title rules and corrections]
     B --> C[Collision-safe move]
-    B -->|Ambiguous| D[Persistent daily queue]
-    D --> E[Flash title batch]
+    B -->|Ambiguous| D[Persistent queue]
+    D --> E[Haiku title batch]
     E -->|Evidence needed| F[Image request]
     E --> G[Validate route and move]
     F --> G
     G -->|Unresolved or failed| D
 ```
 
-Local rules file captures immediately; a separate worker revisits unresolved captures. Archive preview applies local rules without moving files. See [routing.py](routing.py), [sorter.py](sorter.py), [sharex_history.py](sharex_history.py), [daily_batch.py](daily_batch.py), and [flash_classifier.py](flash_classifier.py) for the routing, watcher, capture metadata, scheduling, and model integration.
+Local rules file captures immediately; a separate worker revisits unresolved captures. Archive preview applies local rules without moving files. See [routing.py](routing.py), [sorter.py](sorter.py), [sharex_history.py](sharex_history.py), [daily_batch.py](daily_batch.py), and [haiku_classifier.py](haiku_classifier.py) for the routing, watcher, capture metadata, scheduling, and model integration.
 
 ## Capture setup (ShareX)
 
@@ -76,21 +76,21 @@ python sorter.py --preview-archive
 python sorter.py --preview-archive --report "$env:TEMP\greenshot-preview.csv"
 ```
 
-The preview records the current folder, proposed folder, reason and whether a live capture would need Flash. It runs local rules only and leaves archived captures in place. A different folder may reflect a new layout or an earlier manual choice.
+The preview records the current folder, proposed folder, reason and whether a live capture would need Haiku. It runs local rules only and leaves archived captures in place. A different folder may reflect a new layout or an earlier manual choice.
 
 ## Teach the sorter a correction
 
 Copy `corrections.example.json` to `corrections.json`, edit it, then restart the watcher. Use `exact_titles` to map a complete window title to an array of folder names under the archive. Use `series_aliases` to map alternate series spellings to the same name while retaining the detected installment, or `site_aliases` to map alternate reader-site names. The local corrections file is excluded from Git.
 
-## Flash fallback
+## Haiku fallback
 
-The watcher files each capture immediately using local rules. Unresolved captures are recorded in a local persistent queue and revisited once per day after midnight in Istanbul (UTC+3). If the watcher was stopped at midnight, it catches up when next started. A separate worker keeps local filing responsive. The last run date is saved, so restarting the watcher does not repeat the run that day. Unresolved or failed items remain queued for the next daily run.
+The watcher files each capture immediately using local rules. Unresolved captures are recorded in a local persistent queue and revisited every 3 days after midnight in Istanbul (UTC+3); set `GREENSHOT_FLASH_INTERVAL_DAYS` to change the interval. If the watcher was stopped at midnight, it catches up when next started. A separate worker keeps local filing responsive. The last run date is saved, so restarting the watcher does not repeat the run. A failed run is retried with a short backoff; unresolved items stay queued for the next one.
 
-A run groups up to 30 unique titles per request using the official signed-in Antigravity CLI and `gemini-3.8-flash-medium`. Captures needing visual evidence may require additional image-specific requests during that run. A daily batch is therefore a scheduled collection of requests, not necessarily a single model call. Results are validated locally and files are moved without overwriting existing captures. The queue and run date are stored in `.flash_batch.json` beside the script, excluded from Git.
+A run groups up to 30 unique titles per request to `claude-haiku-5-5` at low effort, using the signed-in Claude CLI in headless mode with tools, settings and plugins off. Captures needing visual evidence may require additional image-specific requests, sent at medium effort. A batch is therefore a scheduled collection of requests, not necessarily a single model call. Results are validated locally and files are moved without overwriting existing captures. The queue and run date are stored in `.flash_batch.json` beside the script, excluded from Git. The queue file, `--run-flash-batch` and the `GREENSHOT_FLASH*` variables keep the name of the earlier Gemini Flash backend so existing setups continue to work.
 
 To run the pending queue immediately, stop the watcher and run `python sorter.py --run-flash-batch`. This marks today as run. The command does not scan or enqueue the archive. Windows allows only one watcher or manual batch for the same inbox at a time.
 
-Archive preview and unit tests run without an Antigravity account. To use live Flash, install the official Windows CLI and sign in interactively under the same Windows user that runs the watcher. For local-only sorting, set `GREENSHOT_FLASH=0` in the launch environment.
+Archive preview and unit tests run without a Claude account. For live classification, run `claude auth login` once under the Windows user that runs the watcher. The sorter uses `claude.exe` from `PATH` or `~/.local/bin`, otherwise the copy bundled with the Claude desktop app; the app's own sign-in does not carry over. Usage counts toward that Claude account's plan. Inherited `ANTHROPIC_*` variables, including API keys, are ignored. For local-only sorting, set `GREENSHOT_FLASH=0` in the launch environment.
 
 ## Settings
 
@@ -102,7 +102,8 @@ The sorter reads Windows environment variables at startup. `.env.example` lists 
 | `GREENSHOT_UNSORTED_DIR` | `Unsorted` under the inbox |
 | `GREENSHOT_LOG_FILE` | `greenshot_sorter.log` beside the script |
 | `GREENSHOT_CORRECTIONS` | `corrections.json` beside the script, when present |
-| `GREENSHOT_FLASH` | `1` (enabled for daily queued captures) |
+| `GREENSHOT_FLASH` | `1` (enabled for queued captures) |
+| `GREENSHOT_FLASH_INTERVAL_DAYS` | `3` |
 | `GREENSHOT_SHAREX_HISTORY` | `Documents\ShareX\History.db` in the user profile |
 | `GREENSHOT_CAPTURE_INDEX` | `capture_index.jsonl` beside the script |
 

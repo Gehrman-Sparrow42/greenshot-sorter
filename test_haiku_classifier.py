@@ -3,17 +3,12 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from PIL import Image
 
-from flash_classifier import (
-    EXPECTED_MODEL,
-    EXPECTED_THOUGHT_LEVEL,
-    MODEL,
-    FlashClassifier,
-    _parse,
-)
+import haiku_classifier
+from haiku_classifier import MODEL, HaikuClassifier, _parse, _reply, _request
 from routing import Route, Routing
 
 
@@ -59,7 +54,7 @@ class ClassifierTests(unittest.TestCase):
                 "Manga",
             )
 
-        classifier = FlashClassifier(self.router, request=request)
+        classifier = HaikuClassifier(self.router, request=request)
         other = self.root / "two.bmp"
         Image.new("RGB", (4, 4), "blue").save(other)
         self.assertEqual(
@@ -76,12 +71,12 @@ class ClassifierTests(unittest.TestCase):
             lambda *a, **k: "bad json",
             lambda *a, **k: (_ for _ in ()).throw(TimeoutError()),
         ):
-            classifier = FlashClassifier(self.router, request=request)
+            classifier = HaikuClassifier(self.router, request=request)
             self.assertEqual(
                 classifier.resolve("Browser", self.image, self.local), self.local
             )
             self.assertGreater(classifier.retry_at, 0)
-        classifier = FlashClassifier(self.router, request=lambda *a, **k: answer())
+        classifier = HaikuClassifier(self.router, request=lambda *a, **k: answer())
         self.assertEqual(
             classifier.resolve("Browser", self.root / "missing.png", self.local),
             self.local,
@@ -92,7 +87,7 @@ class ClassifierTests(unittest.TestCase):
             _parse(answer("../escape", "Chapter 1", category="Manga"), "Browser"), {}
         )
         self.assertEqual(_parse(answer("invented", category="Manga"), "Browser"), {})
-        classifier = FlashClassifier(
+        classifier = HaikuClassifier(
             self.router,
             request=lambda *a, **k: answer(
                 "Moonlit Teapot", "Episode 8", category="Manga"
@@ -110,7 +105,7 @@ class ClassifierTests(unittest.TestCase):
             item["id"] = index
             response.append(item)
         request = Mock(return_value=json.dumps(response))
-        classifier = FlashClassifier(Mock(), request=request)
+        classifier = HaikuClassifier(Mock(), request=request)
         self.assertTrue(classifier.prepare_titles(["Example", "Another", "Example"]))
         self.assertEqual(request.call_count, 1)
         self.assertEqual(classifier.title_cache["Example"]["subject"], "Example")
@@ -119,7 +114,7 @@ class ClassifierTests(unittest.TestCase):
     def test_bulk_rejects_duplicate_ids(self):
         item = json.loads(answer(subject="Example", category="Gaming"))
         item["id"] = 0
-        classifier = FlashClassifier(
+        classifier = HaikuClassifier(
             Mock(), request=Mock(return_value=json.dumps([item, item]))
         )
         self.assertFalse(classifier.prepare_titles(["Example", "Another"]))
@@ -136,14 +131,14 @@ class ClassifierTests(unittest.TestCase):
                 else answer("Greenshot", category="Gaming")
             )
 
-        classifier = FlashClassifier(self.router, request=request)
+        classifier = HaikuClassifier(self.router, request=request)
         self.assertEqual(
             classifier.resolve("Greenshot", self.image, self.local), self.local
         )
         self.assertEqual(len(calls), 2)
 
     def test_native_and_browser_categories_preserve_context(self):
-        classifier = FlashClassifier(
+        classifier = HaikuClassifier(
             self.router, request=lambda *a, **k: answer("My Game", category="Gaming")
         )
         native = Route((), "unknown", True)
@@ -156,8 +151,21 @@ class ClassifierTests(unittest.TestCase):
             ("Browser", "Gaming", "My Game"),
         )
 
+    def test_browser_name_or_repeated_subject_is_not_a_site(self):
+        for local, title, subject, site, category, expected in (
+            (Route((), "unknown", True), "MyGame", "MyGame", "MyGame", "Gaming",
+             ("Games", "MyGame")),
+            (self.local, "Plans — Ablaze Floorp", "Plans", "Ablaze Floorp", "AI",
+             ("Browser", "AI", "Plans")),
+        ):
+            reply = answer(subject, site=site, category=category)
+            classifier = HaikuClassifier(self.router, request=Mock(return_value=reply))
+            self.assertEqual(
+                classifier.resolve(title, self.image, local).parts, expected
+            )
+
     def test_partial_manga_site_and_player_are_preserved(self):
-        classifier = FlashClassifier(
+        classifier = HaikuClassifier(
             self.router,
             request=lambda *a, **k: answer(
                 "Moonlit Teapot", "Chapter 9", category="Manga"
@@ -170,7 +178,7 @@ class ClassifierTests(unittest.TestCase):
             classifier.resolve("Moonlit Teapot Chapter 9", self.image, partial).parts,
             ("Browser", "Manga", "Moonlit Teapot", "Chapter 9", "MangaDex"),
         )
-        player = FlashClassifier(
+        player = HaikuClassifier(
             self.router, request=lambda *a, **k: answer("A Film", category="Media")
         )
         self.assertEqual(
@@ -188,18 +196,18 @@ class ClassifierTests(unittest.TestCase):
                 return answer()
             return answer("Example Series", "Chapter 8", "MangaDex", "Manga")
 
-        result = FlashClassifier(self.router, request=request).resolve(
+        result = HaikuClassifier(self.router, request=request).resolve(
             "Greenshot", self.image, local
         )
         self.assertEqual(
             result.parts,
             ("Browser", "Manga", "Example Series", "Chapter 8", "MangaDex"),
         )
-        self.assertEqual(result.reason, "Flash image evidence")
+        self.assertEqual(result.reason, "Haiku image evidence")
 
     def test_unreadable_image_does_not_suspend_provider(self):
         self.image.write_bytes(b"invalid PNG data")
-        classifier = FlashClassifier(
+        classifier = HaikuClassifier(
             self.router, request=lambda *args, **kwargs: answer()
         )
         self.assertEqual(
@@ -208,21 +216,75 @@ class ClassifierTests(unittest.TestCase):
         self.assertEqual(classifier.retry_at, 0)
 
     def test_resolved_local_route_never_calls_provider(self):
-        classifier = FlashClassifier(
+        classifier = HaikuClassifier(
             self.router, request=lambda *a, **k: self.fail("unexpected request")
         )
         local = Route(("Known",), "local")
         self.assertEqual(classifier.resolve("Known", self.image, local), local)
 
-    def test_configured_model_is_gemini_4_hydrogen_low(self):
-        self.assertEqual(MODEL, "gemini-4-hydrogen-low")
-        self.assertEqual(EXPECTED_MODEL, "gemini-4-hydrogen")
-        self.assertEqual(EXPECTED_THOUGHT_LEVEL, "low")
+    def test_request_uses_haiku_without_tools_or_inherited_credentials(self):
+        events = [
+            {"type": "assistant", "message": {"model": MODEL}},
+            {"type": "result", "subtype": "success", "result": "{}"},
+        ]
+        output = "\n".join(map(json.dumps, events))
+        inherited = {
+            "ANTHROPIC_API_KEY": "test-value",
+            "CLAUDE_CODE_SESSION_ID": "test-value",
+            "CLAUDE_CONFIG_DIR": "C:/config",
+        }
+        for image, effort in ((None, "low"), (b"pixels", "medium")):
+            with (
+                patch.dict("os.environ", inherited),
+                patch.object(haiku_classifier, "_executable", return_value="claude"),
+                patch.object(
+                    haiku_classifier.subprocess, "run", return_value=Mock(stdout=output)
+                ) as run,
+            ):
+                self.assertEqual(_request("hi", image, "image/jpeg"), "{}")
+            command, options = run.call_args.args[0], run.call_args.kwargs
+            self.assertEqual(command[command.index("--model") + 1], "claude-haiku-5-5")
+            self.assertEqual(command[command.index("--effort") + 1], effort)
+            self.assertEqual(command[command.index("--tools") + 1], "")
+            self.assertNotIn("ANTHROPIC_API_KEY", options["env"])
+            self.assertNotIn("CLAUDE_CODE_SESSION_ID", options["env"])
+            self.assertEqual(options["env"]["CLAUDE_CONFIG_DIR"], "C:/config")
+            content = json.loads(options["input"])["message"]["content"]
+            self.assertEqual(
+                [block["type"] for block in content],
+                ["text"] if image is None else ["image", "text"],
+            )
+
+    def test_reply_rejects_errors_other_models_and_missing_results(self):
+        def output(model=MODEL, **result):
+            events = [
+                {"type": "assistant", "message": {"model": model}},
+                {"type": "result", "subtype": "success", "result": "{}"} | result,
+            ]
+            return "\n".join(map(json.dumps, events))
+
+        self.assertEqual(_reply(output()), "{}")
+        for text, message in (
+            (output(is_error=True, result="Not logged in"), "Not logged in"),
+            (output(model="claude-other"), "not confirmed"),
+            ("", "without a result"),
+        ):
+            with self.assertRaisesRegex(RuntimeError, message):
+                _reply(text)
+
+    def test_request_timeout_is_reported_as_timeout(self):
+        expired = haiku_classifier.subprocess.TimeoutExpired("claude", 1)
+        with (
+            patch.object(haiku_classifier, "_executable", return_value="claude"),
+            patch.object(haiku_classifier.subprocess, "run", side_effect=expired),
+            self.assertRaises(TimeoutError),
+        ):
+            _request("hi", timeout=1)
 
     def test_grouped_known_folder_reused_by_classifier(self):
         (self.root / "Games" / "Onimusha").mkdir(parents=True)
         router = Routing(self.root)
-        classifier = FlashClassifier(
+        classifier = HaikuClassifier(
             router, request=lambda *a, **k: answer("Onimusha", category="Gaming")
         )
         result = classifier.resolve("Onimusha", self.image, Route((), "unknown", True))

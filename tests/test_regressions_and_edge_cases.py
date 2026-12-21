@@ -1,5 +1,4 @@
 """Pytest regression suite for greenshot_sorter using tmp_path fixtures only."""
-import io
 import logging
 import os
 import sys
@@ -15,7 +14,7 @@ if str(ROOT_DIR) not in sys.path:
     sys.path.insert(0, str(ROOT_DIR))
 
 import daily_batch
-import flash_classifier
+import haiku_classifier
 import sorter
 from routing import Route, Routing
 
@@ -145,7 +144,7 @@ def test_sorter_destination_max_path_and_logged_missing_file(tmp_path, monkeypat
     assert any("vanished" in rec.message.lower() or "inaccessible" in rec.message.lower() for rec in caplog.records)
 
 
-def test_flash_temporary_directory_uses_ignore_cleanup_errors(monkeypatch, tmp_path):
+def test_model_temporary_directory_uses_ignore_cleanup_errors(monkeypatch, tmp_path):
     captured = {}
 
     class DummyTmp:
@@ -158,23 +157,9 @@ def test_flash_temporary_directory_uses_ignore_cleanup_errors(monkeypatch, tmp_p
         def __exit__(self, *args):
             return False
 
-    monkeypatch.setattr(flash_classifier.tempfile, "TemporaryDirectory", DummyTmp)
-
-    class DummyProc:
-        stdin = Mock()
-        stdout = io.StringIO('{"result":{"stopReason":"end_turn"}}\n')
-
-        def wait(self, timeout=None):
-            return 0
-
-        def poll(self):
-            return 0
-
-        def kill(self):
-            return None
-
-    monkeypatch.setattr(flash_classifier.subprocess, "Popen", lambda *a, **k: DummyProc())
-    monkeypatch.setattr(flash_classifier, "_executable", lambda: "codex")
-    with pytest.raises(RuntimeError, match="exited unexpectedly"):
-        flash_classifier._request("hi", timeout=1)
+    monkeypatch.setattr(haiku_classifier.tempfile, "TemporaryDirectory", DummyTmp)
+    monkeypatch.setattr(haiku_classifier.subprocess, "run", lambda *a, **k: Mock(stdout=""))
+    monkeypatch.setattr(haiku_classifier, "_executable", lambda: "claude")
+    with pytest.raises(RuntimeError, match="without a result"):
+        haiku_classifier._request("hi", timeout=1)
     assert captured.get("ignore_cleanup_errors") is True

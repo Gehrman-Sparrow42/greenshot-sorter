@@ -1,4 +1,4 @@
-"""Durable queue and periodic (every 3 Istanbul days) Flash scheduling."""
+"""Durable queue and periodic (every 3 Istanbul days) Haiku scheduling."""
 
 import json
 import logging
@@ -28,7 +28,7 @@ def _load():
     with STATE_FILE.open(encoding="utf-8") as stream:
         state = json.load(stream)
     if not isinstance(state, dict) or not isinstance(state.get("roots"), dict):
-        raise TypeError("Invalid Flash queue state")
+        raise TypeError("Invalid model queue state")
     return state
 
 
@@ -325,9 +325,9 @@ def _process_group(
             if target is None:
                 continue
             _remove(root, name, item)
-            logger.info("Flash filed %s -> %s", path.name, target)
+            logger.info("Haiku filed %s -> %s", path.name, target)
         except Exception:
-            logger.exception("Flash batch could not file %s; will retry", path)
+            logger.exception("Haiku batch could not file %s; will retry", path)
 
 
 def _remove(root, name, item):
