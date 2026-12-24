@@ -25,10 +25,16 @@ def today(now=None):
 def _load():
     if not STATE_FILE.exists():
         return {"roots": {}}
-    with STATE_FILE.open(encoding="utf-8") as stream:
-        state = json.load(stream)
-    if not isinstance(state, dict) or not isinstance(state.get("roots"), dict):
-        raise TypeError("Invalid model queue state")
+    try:
+        state = json.loads(STATE_FILE.read_text(encoding="utf-8"))
+        if not isinstance(state, dict) or not isinstance(state.get("roots"), dict):
+            raise ValueError("Invalid model queue state")
+    except ValueError:  # Also covers invalid JSON and invalid UTF-8.
+        # recover() finds the unresolved captures again, so an empty queue is safe.
+        damaged = STATE_FILE.with_name(STATE_FILE.name + ".corrupt")
+        os.replace(STATE_FILE, damaged)
+        logger.exception("Queue file was damaged; moved it to %s and started a new one", damaged)
+        return {"roots": {}}
     return state
 
 

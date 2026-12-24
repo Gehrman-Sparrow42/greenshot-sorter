@@ -85,6 +85,18 @@ class WatcherTests(unittest.TestCase):
             sorter.fingerprint(path),
         )
 
+    def test_periodic_errors_are_logged_and_do_not_stop_the_watcher(self):
+        inbox = sorter.Inbox(self.root, self.unsorted, self.router, Mock())
+        self.addCleanup(inbox.close)
+        with patch.object(sorter.daily_batch, "recover", side_effect=OSError("disk")):
+            with self.assertLogs("sorter", "ERROR") as logs:
+                inbox.tick()
+        self.assertIn("schedule_batch", logs.output[0])
+        with patch.object(sorter.daily_batch, "run", side_effect=RuntimeError("model")):
+            with self.assertLogs("sorter", "ERROR") as logs:
+                inbox.ai_worker.submit(inbox.run_batch, {}).result(timeout=5)
+        self.assertIn("RuntimeError: model", logs.output[0])
+
     def test_unresolved_is_filed_and_queued_without_immediate_flash(self):
         flash = Mock()
         inbox = sorter.Inbox(self.root, self.unsorted, self.router, flash)

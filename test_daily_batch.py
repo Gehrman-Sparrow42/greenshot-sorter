@@ -71,6 +71,22 @@ class BatchTests(unittest.TestCase):
         daily_batch.recover(self.root, self.root / "Unsorted", router)
         self.assertEqual(len(daily_batch.claim(self.root, force=True)), 1)
 
+    def test_damaged_state_is_set_aside_and_rebuilt(self):
+        router = Routing(self.root)
+        unsorted = self.root / "Browser" / "Unsorted"
+        unsorted.mkdir(parents=True)
+        capture = unsorted / "2026-11-04 12_00_00-Mystery - Firefox.png"
+        capture.write_bytes(b"capture")
+        for damage in (b"{cut off", b"\xff\xfe", b"[]", b""):
+            self.state.write_bytes(damage)
+            with self.assertLogs("daily_batch", "ERROR"):
+                daily_batch.recover(self.root, self.root / "Unsorted", router)
+            damaged = self.state.with_name("state.json.corrupt")
+            self.assertEqual(damaged.read_bytes(), damage)
+            self.assertIn(
+                str(capture), daily_batch.claim(self.root, force=True)
+            )
+
     def test_retry_and_collision(self):
         daily_batch.enqueue(self.root, self.path, "title", self.route)
         pending = daily_batch.claim(self.root, force=True)

@@ -29,6 +29,7 @@ Thumbs.db
 
 # Persistent local Flash queue
 /.flash_batch.json
+/.flash_batch.json.corrupt
 /.flash-batch-*.tmp
 
 # Local capture provenance index

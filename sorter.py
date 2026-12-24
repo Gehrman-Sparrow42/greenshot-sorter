@@ -363,6 +363,14 @@ class Inbox(FileSystemEventHandler):
             self.pending.add(path)
         self.local_worker.submit(self.process, path)
 
+    def tick(self):
+        """Run the periodic work; an error waits for the next round instead of stopping the watcher."""
+        for step in (self.scan, self.schedule_batch):
+            try:
+                step()
+            except Exception:
+                logger.exception("Periodic %s failed; will retry", step.__name__)
+
     def scan(self):
         for path in self.root.iterdir():
             self.submit(path)
@@ -419,14 +427,15 @@ class Inbox(FileSystemEventHandler):
         daily_batch.recover(self.root, self.unsorted, self.router)
         pending = daily_batch.claim(self.root)
         if pending is not None:
-            self.ai_worker.submit(
-                daily_batch.run,
-                self.root,
-                self.unsorted,
-                self.router,
-                pending,
-                self.flash,
+            self.ai_worker.submit(self.run_batch, pending)
+
+    def run_batch(self, pending):
+        try:
+            daily_batch.run(
+                self.root, self.unsorted, self.router, pending, self.flash
             )
+        except Exception:  # The executor would keep this to itself.
+            logger.exception("Haiku batch stopped early; the queue is kept")
 
     def move(self, path, expected, route, filename=None):
         target = move_capture(
@@ -483,8 +492,7 @@ def watch(root, unsorted, router):
             "enabled" if enabled else "disabled",
         )
         while True:
-            inbox.scan()
-            inbox.schedule_batch()
+            inbox.tick()
             time.sleep(30)  # Recover from locks, replacements and missed OS events.
     except KeyboardInterrupt:
         pass
